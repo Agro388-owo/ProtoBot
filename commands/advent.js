@@ -5,7 +5,6 @@ const path = require('path');
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const DATA_FILE = path.join(DATA_DIR, 'advent.json');
 
-// Customized for 24 days ending on Christmas Eve (Dec 24)
 const CALENDAR_DAYS = {
   1: { title: 'Day 1 — First Frost', reward: 100, text: 'The December counter is online. Grab a warm drink and claim your opening stash.' },
   2: { title: 'Day 2 — Winter Sparks', reward: 120, text: 'Static in the cold air—ProtoBot found a small cache of credits.' },
@@ -63,30 +62,19 @@ function getCalendarStatus(now = new Date()) {
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('advent')
-    .setDescription('Advent Calendar commands (Dec 1–24, resets at 00:00 UTC)')
-    .addSubcommand((subcommand) =>
-      subcommand
-        .setName('open')
-        .setDescription('Open a specific Advent Calendar door')
-        .addIntegerOption((option) =>
-          option
-            .setName('day')
-            .setDescription('Calendar day (1-24). Defaults to current day in UTC.')
-            .setMinValue(1)
-            .setMaxValue(24)
-            .setRequired(false)
-        )
-    )
-    .addSubcommand((subcommand) =>
-      subcommand
-        .setName('claimall')
-        .setDescription('Claim all unlocked Advent Calendar doors you have missed')
+    .setDescription('Open an Advent Calendar door (Dec 1–24, resets at 00:00 UTC)')
+    .addIntegerOption((option) =>
+      option
+        .setName('day')
+        .setDescription('Calendar day (1-24). Defaults to current day in UTC.')
+        .setMinValue(1)
+        .setMaxValue(24)
+        .setRequired(false)
     ),
 
   async execute(interaction) {
     const { status, unlockedDay } = getCalendarStatus();
 
-    // 1. Calendar hasn't started yet
     if (status === 'BEFORE') {
       return interaction.reply({
         content: '🎄 The Advent Calendar is locked! It opens on **December 1st at 00:00 UTC** (International Time).',
@@ -94,7 +82,6 @@ module.exports = {
       });
     }
 
-    // 2. Calendar is OFF (Season ended Dec 25 00:00 UTC)
     if (status === 'ENDED') {
       return interaction.reply({
         content: '🎅 The Advent Calendar season has ended! (Off as of December 25th, 00:00 UTC). See you next year!',
@@ -102,93 +89,46 @@ module.exports = {
       });
     }
 
-    const subcommand = interaction.options.getSubcommand();
+    const requestedDay = interaction.options.getInteger('day') ?? unlockedDay;
+
+    if (requestedDay > unlockedDay) {
+      return interaction.reply({
+        content: `🔒 Day **${requestedDay}** is still locked. Doors unlock daily at **00:00 UTC** (Current unlocked day: **Day ${unlockedDay}**).`,
+        ephemeral: true,
+      });
+    }
+
     const guildId = interaction.guildId ?? 'dm';
     const userId = interaction.user.id;
     const state = loadState();
+
     state[guildId] ??= {};
+    state[guildId][requestedDay] ??= [];
 
-    // --- SUBCOMMAND: /advent claimall ---
-    if (subcommand === 'claimall') {
-      const newlyClaimedDays = [];
-      let totalReward = 0;
-
-      for (let d = 1; d <= unlockedDay; d++) {
-        state[guildId][d] ??= [];
-        if (!state[guildId][d].includes(userId)) {
-          state[guildId][d].push(userId);
-          newlyClaimedDays.push(d);
-          totalReward += CALENDAR_DAYS[d].reward;
-        }
-      }
-
-      if (newlyClaimedDays.length === 0) {
-        return interaction.reply({
-          content: `✅ You have already claimed all unlocked doors up to **Day ${unlockedDay}**!`,
-          ephemeral: true,
-        });
-      }
-
-      saveState(state);
-
-      // TODO: Add your economy/credit-adding logic here using `totalReward`
-
-      const dayList = newlyClaimedDays.map((d) => `**Day ${d}** (+${CALENDAR_DAYS[d].reward})`).join('\n');
-
-      const embed = new EmbedBuilder()
-        .setColor('#00aa00')
-        .setTitle('🎄 Advent Calendar — Bulk Claim!')
-        .setDescription(
-          `You opened **${newlyClaimedDays.length}** missed door${newlyClaimedDays.length > 1 ? 's' : ''}!\n\n` +
-          `${dayList}\n\n` +
-          `**Total Reward:** +${totalReward} credits`
-        )
-        .setFooter({
-          text: `Advent Calendar • Unlocked up to Day ${unlockedDay} of 24 (UTC)`,
-        })
-        .setTimestamp();
-
-      return interaction.reply({ embeds: [embed] });
+    const claimedUsers = state[guildId][requestedDay];
+    if (claimedUsers.includes(userId)) {
+      return interaction.reply({
+        content: `❌ You have already claimed **Day ${requestedDay}** in this server!`,
+        ephemeral: true,
+      });
     }
 
-    // --- SUBCOMMAND: /advent open ---
-    if (subcommand === 'open') {
-      const requestedDay = interaction.options.getInteger('day') ?? unlockedDay;
+    claimedUsers.push(userId);
+    saveState(state);
 
-      if (requestedDay > unlockedDay) {
-        return interaction.reply({
-          content: `🔒 Day **${requestedDay}** is still locked. Doors unlock daily at **00:00 UTC** (Current unlocked day: **Day ${unlockedDay}**).`,
-          ephemeral: true,
-        });
-      }
+    const entry = CALENDAR_DAYS[requestedDay];
 
-      state[guildId][requestedDay] ??= [];
-      const claimedUsers = state[guildId][requestedDay];
+    // TODO: Add your economy/credit-adding logic here using `entry.reward`
 
-      if (claimedUsers.includes(userId)) {
-        return interaction.reply({
-          content: `❌ You have already claimed **Day ${requestedDay}** in this server!`,
-          ephemeral: true,
-        });
-      }
+    const embed = new EmbedBuilder()
+      .setColor('#ff0000')
+      .setTitle(entry.title)
+      .setDescription(`${entry.text}\n\n**Reward:** +${entry.reward} credits`)
+      .setFooter({
+        text: `Advent Calendar • Day ${requestedDay} of 24 • Unlocked up to Day ${unlockedDay} (UTC)`,
+      })
+      .setTimestamp();
 
-      claimedUsers.push(userId);
-      saveState(state);
-
-      const entry = CALENDAR_DAYS[requestedDay];
-
-      // TODO: Add your economy/credit-adding logic here using `entry.reward`
-
-      const embed = new EmbedBuilder()
-        .setColor('#ff0000')
-        .setTitle(entry.title)
-        .setDescription(`${entry.text}\n\n**Reward:** +${entry.reward} credits`)
-        .setFooter({
-          text: `Advent Calendar • Day ${requestedDay} of 24 • Unlocked up to Day ${unlockedDay} (UTC)`,
-        })
-        .setTimestamp();
-
-      return interaction.reply({ embeds: [embed] });
-    }
+    return interaction.reply({ embeds: [embed] });
   },
 };
