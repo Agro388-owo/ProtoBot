@@ -47,12 +47,6 @@ function saveState(state) {
   fs.writeFileSync(DATA_FILE, JSON.stringify(state, null, 2));
 }
 
-/**
- * Calculates current status strictly using UTC (International Time):
- * - BEFORE: Before Dec 1st 00:00 UTC
- * - ACTIVE: Dec 1st 00:00 UTC to Dec 24th 23:59 UTC
- * - ENDED: Dec 25th 00:00 UTC onwards (Calendar turns OFF)
- */
 function getCalendarStatus(now = new Date()) {
   const month = now.getUTCMonth(); // 0 = Jan, 11 = Dec
   const day = now.getUTCDate();
@@ -69,14 +63,24 @@ function getCalendarStatus(now = new Date()) {
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('advent')
-    .setDescription('Open an Advent Calendar door (Dec 1–24, resets at 00:00 UTC)')
-    .addIntegerOption((option) =>
-      option
-        .setName('day')
-        .setDescription('Calendar day (1-24). Defaults to current day in UTC.')
-        .setMinValue(1)
-        .setMaxValue(24)
-        .setRequired(false)
+    .setDescription('Advent Calendar commands (Dec 1–24, resets at 00:00 UTC)')
+    .addSubcommand((subcommand) =>
+      subcommand
+        .setName('open')
+        .setDescription('Open a specific Advent Calendar door')
+        .addIntegerOption((option) =>
+          option
+            .setName('day')
+            .setDescription('Calendar day (1-24). Defaults to current day in UTC.')
+            .setMinValue(1)
+            .setMaxValue(24)
+            .setRequired(false)
+        )
+    )
+    .addSubcommand((subcommand) =>
+      subcommand
+        .setName('claimall')
+        .setDescription('Claim all unlocked Advent Calendar doors you have missed')
     ),
 
   async execute(interaction) {
@@ -98,45 +102,93 @@ module.exports = {
       });
     }
 
-    const requestedDay = interaction.options.getInteger('day') ?? unlockedDay;
-
-    // 3. User attempts to open a future locked door
-    if (requestedDay > unlockedDay) {
-      return interaction.reply({
-        content: `🔒 Day **${requestedDay}** is still locked. Doors unlock daily at **00:00 UTC** (Current unlocked day: **Day ${unlockedDay}**).`,
-        ephemeral: true,
-      });
-    }
-
+    const subcommand = interaction.options.getSubcommand();
     const guildId = interaction.guildId ?? 'dm';
     const userId = interaction.user.id;
     const state = loadState();
-
     state[guildId] ??= {};
-    state[guildId][requestedDay] ??= [];
 
-    const claimedUsers = state[guildId][requestedDay];
-    if (claimedUsers.includes(userId)) {
-      return interaction.reply({
-        content: `❌ You have already claimed **Day ${requestedDay}** in this server!`,
-        ephemeral: true,
-      });
+    // --- SUBCOMMAND: /advent claimall ---
+    if (subcommand === 'claimall') {
+      const newlyClaimedDays = [];
+      let totalReward = 0;
+
+      for (let d = 1; d <= unlockedDay; d++) {
+        state[guildId][d] ??= [];
+        if (!state[guildId][d].includes(userId)) {
+          state[guildId][d].push(userId);
+          newlyClaimedDays.push(d);
+          totalReward += CALENDAR_DAYS[d].reward;
+        }
+      }
+
+      if (newlyClaimedDays.length === 0) {
+        return interaction.reply({
+          content: `✅ You have already claimed all unlocked doors up to **Day ${unlockedDay}**!`,
+          ephemeral: true,
+        });
+      }
+
+      saveState(state);
+
+      // TODO: Add your economy/credit-adding logic here using `totalReward`
+
+      const dayList = newlyClaimedDays.map((d) => `**Day ${d}** (+${CALENDAR_DAYS[d].reward})`).join('\n');
+
+      const embed = new EmbedBuilder()
+        .setColor('#00aa00')
+        .setTitle('🎄 Advent Calendar — Bulk Claim!')
+        .setDescription(
+          `You opened **${newlyClaimedDays.length}** missed door${newlyClaimedDays.length > 1 ? 's' : ''}!\n\n` +
+          `${dayList}\n\n` +
+          `**Total Reward:** +${totalReward} credits`
+        )
+        .setFooter({
+          text: `Advent Calendar • Unlocked up to Day ${unlockedDay} of 24 (UTC)`,
+        })
+        .setTimestamp();
+
+      return interaction.reply({ embeds: [embed] });
     }
 
-    claimedUsers.push(userId);
-    saveState(state);
+    // --- SUBCOMMAND: /advent open ---
+    if (subcommand === 'open') {
+      const requestedDay = interaction.options.getInteger('day') ?? unlockedDay;
 
-    const entry = CALENDAR_DAYS[requestedDay];
+      if (requestedDay > unlockedDay) {
+        return interaction.reply({
+          content: `🔒 Day **${requestedDay}** is still locked. Doors unlock daily at **00:00 UTC** (Current unlocked day: **Day ${unlockedDay}**).`,
+          ephemeral: true,
+        });
+      }
 
-    const embed = new EmbedBuilder()
-      .setColor('#ff0000')
-      .setTitle(entry.title)
-      .setDescription(`${entry.text}\n\n**Reward:** +${entry.reward} credits`)
-      .setFooter({ 
-        text: `Advent Calendar • Day ${requestedDay} of 24 • Unlocked up to Day ${unlockedDay} (UTC)` 
-      })
-      .setTimestamp();
+      state[guildId][requestedDay] ??= [];
+      const claimedUsers = state[guildId][requestedDay];
 
-    return interaction.reply({ embeds: [embed] });
+      if (claimedUsers.includes(userId)) {
+        return interaction.reply({
+          content: `❌ You have already claimed **Day ${requestedDay}** in this server!`,
+          ephemeral: true,
+        });
+      }
+
+      claimedUsers.push(userId);
+      saveState(state);
+
+      const entry = CALENDAR_DAYS[requestedDay];
+
+      // TODO: Add your economy/credit-adding logic here using `entry.reward`
+
+      const embed = new EmbedBuilder()
+        .setColor('#ff0000')
+        .setTitle(entry.title)
+        .setDescription(`${entry.text}\n\n**Reward:** +${entry.reward} credits`)
+        .setFooter({
+          text: `Advent Calendar • Day ${requestedDay} of 24 • Unlocked up to Day ${unlockedDay} (UTC)`,
+        })
+        .setTimestamp();
+
+      return interaction.reply({ embeds: [embed] });
+    }
   },
 };
