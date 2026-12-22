@@ -1,6 +1,7 @@
 const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
+const https = require('https');
 const botConfig = require('../config.js');
 
 const CREDIT = '<:Credit:1541934198791737475>';
@@ -9,6 +10,14 @@ const MAX_CREDIT_CAP = 10n ** 153n;
 const DEFAULT_BALANCE = 1000n;
 const DAILY_REWARD = 250n;
 const creditsFilePath = path.join(__dirname, '../credits.json');
+
+// Optional GitHub sync config (env vars override config.js)
+const GITHUB_SYNC_DELAY_MS = 60 * 1000;
+const GITHUB_TOKEN = process.env.GITHUB_TOKEN || botConfig.GITHUB_TOKEN || botConfig.githubToken || '';
+const GITHUB_OWNER = process.env.GITHUB_OWNER || botConfig.GITHUB_OWNER || botConfig.githubOwner || '';
+const GITHUB_REPO = process.env.GITHUB_REPO || botConfig.GITHUB_REPO || botConfig.githubRepo || '';
+const GITHUB_BRANCH = process.env.GITHUB_BRANCH || botConfig.GITHUB_BRANCH || botConfig.githubBranch || 'main';
+const GITHUB_FILE_PATH = process.env.GITHUB_CREDITS_PATH || 'credits.json';
 
 const units = [
     { value: 10n ** 60n, symbol: 'Nd', name: 'Novemdicillion', exp: '1e60' },
@@ -82,10 +91,12 @@ function loadCredits() {
             }
             for (const id in parsed) {
                 if (id === '_config') continue;
-                if (parsed[id].balance !== undefined) {
+                if (parsed[id].balance !== undefined && parsed[id].balance !== null) {
                     parsed[id].balance = clampBalance(BigInt(parsed[id].balance));
+                } else {
+                    parsed[id].balance = DEFAULT_BALANCE;
                 }
-                if (parsed[id].globalCredits !== undefined) {
+                if (parsed[id].globalCredits !== undefined && parsed[id].globalCredits !== null) {
                     parsed[id].globalCredits = clampBalance(BigInt(parsed[id].globalCredits));
                 } else {
                     parsed[id].globalCredits = 0n;
@@ -93,14 +104,111 @@ function loadCredits() {
             }
             return parsed;
         }
-    } catch (e) {}
+    } catch (e) {
+        console.error('[credits] Failed to load credits.json:', e.message);
+    }
     return { _config: { prisonDurationMs: 5 * 60 * 1000 } };
+}
+
+function githubRequest(method, apiPath, bodyObj = null) {
+    return new Promise((resolve, reject) => {
+        const payload = bodyObj ? JSON.stringify(bodyObj) : null;
+        const req = https.request({
+            hostname: 'api.github.com',
+            path: apiPath,
+            method,
+            headers: {
+                'Authorization': `Bearer ${GITHUB_TOKEN}`,
+                'Accept': 'application/vnd.github+json',
+                'User-Agent': 'ProtoBot-Credits-Sync',
+                'X-GitHub-Api-Version': '2022-11-28',
+                ...(payload ? {
+                    'Content-Type': 'application/json',
+                    'Content-Length': Buffer.byteLength(payload)
+                } : {})
+            }
+        }, (res) => {
+            let data = '';
+            res.on('data', chunk => { data += chunk; });
+            res.on('end', () => {
+                if (res.statusCode >= 200 && res.statusCode < 300) {
+                    try {
+                        resolve(data ? JSON.parse(data) : {});
+                    } catch {
+                        resolve({});
+                    }
+                } else {
+                    const err = new Error(`GitHub API ${res.statusCode}: ${data}`);
+                    err.statusCode = res.statusCode;
+                    reject(err);
+                }
+            });
+        });
+
+        req.on('error', reject);
+        if (payload) req.write(payload);
+        req.end();
+    });
+}
+
+let githubSyncTimer = null;
+let githubSyncInFlight = false;
+let githubSyncQueued = false;
+
+function scheduleGitHubSync() {
+    if (!GITHUB_TOKEN || !GITHUB_OWNER || !GITHUB_REPO) return;
+    if (githubSyncTimer) return;
+
+    githubSyncTimer = setTimeout(() => {
+        githubSyncTimer = null;
+        flushGitHubSync();
+    }, GITHUB_SYNC_DELAY_MS);
+}
+
+async function flushGitHubSync() {
+    if (githubSyncInFlight) {
+        githubSyncQueued = true;
+        return;
+    }
+    githubSyncInFlight = true;
+
+    try {
+        const content = fs.readFileSync(creditsFilePath, 'utf8');
+        const encodedPath = GITHUB_FILE_PATH.split('/').map(encodeURIComponent).join('/');
+        const basePath = `/repos/${encodeURIComponent(GITHUB_OWNER)}/${encodeURIComponent(GITHUB_REPO)}/contents/${encodedPath}`;
+
+        let currentSha = null;
+        try {
+            const existing = await githubRequest('GET', `${basePath}?ref=${encodeURIComponent(GITHUB_BRANCH)}`);
+            currentSha = existing.sha || null;
+        } catch (err) {
+            if (err.statusCode !== 404) throw err;
+        }
+
+        await githubRequest('PUT', basePath, {
+            message: `chore(economy): sync credits.json [${new Date().toISOString()}]`,
+            content: Buffer.from(content, 'utf8').toString('base64'),
+            branch: GITHUB_BRANCH,
+            ...(currentSha ? { sha: currentSha } : {})
+        });
+    } catch (err) {
+        console.error('[credits github sync] Failed:', err.message);
+    } finally {
+        githubSyncInFlight = false;
+        if (githubSyncQueued) {
+            githubSyncQueued = false;
+            scheduleGitHubSync();
+        }
+    }
 }
 
 function saveCredits(data) {
     const serialized = JSON.stringify(data, (key, value) =>
         typeof value === 'bigint' ? value.toString() : value, 2);
-    fs.writeFileSync(creditsFilePath, serialized, 'utf8');
+    const tmpPath = `${creditsFilePath}.tmp`;
+    fs.writeFileSync(tmpPath, serialized, 'utf8');
+    fs.renameSync(tmpPath, creditsFilePath);
+    scheduleGitHubSync();
 }
 
 function ensureUser(db, userId) {
