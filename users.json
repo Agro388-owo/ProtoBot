@@ -5,7 +5,7 @@
     "tag": "agrobaticfinger",
     "status": "Active (Reachable)",
     "firstSeen": "2026-08-17T22:08:09.624Z",
-    "lastSeen": "2026-09-13T17:47:18.475Z"
+    "lastSeen": "2026-12-22T10:04:49.971Z"
   },
   {
     "id": "1230079549123858507",
@@ -145,8 +145,8 @@
   },
   {
     "id": "1270403408020639836",
-    "username": "peppinodude_20104",
-    "tag": "peppinodude_20104",
+    "username": "hyperlooptheplayer",
+    "tag": "hyperlooptheplayer",
     "status": "Active (Reachable)",
     "firstSeen": "2026-09-07T16:59:31.231Z",
     "lastSeen": "2026-09-07T16:59:31.231Z"
@@ -246,5 +246,37 @@
     "status": "Active (Reachable)",
     "firstSeen": "2026-09-14T11:57:30.149Z",
     "lastSeen": "2026-09-14T11:57:30.149Z"
+  },
+  {
+    "id": "883351807533916240",
+    "username": "damincz",
+    "tag": "damincz",
+    "status": "Active (Reachable)",
+    "firstSeen": "2026-12-22T09:55:46.219Z",
+    "lastSeen": "2026-12-22T09:55:46.219Z"
+  },
+  {
+    "id": "1024733710416891914",
+    "username": "pc_4321",
+    "tag": "pc_4321",
+    "status": "Active (Reachable)",
+    "firstSeen": "2026-12-22T09:55:46.219Z",
+    "lastSeen": "2026-12-22T09:55:46.219Z"
+  },
+  {
+    "id": "1177981114502103101",
+    "username": "lolinko1_88095",
+    "tag": "lolinko1_88095",
+    "status": "Active (Reachable)",
+    "firstSeen": "2026-12-22T09:55:46.219Z",
+    "lastSeen": "2026-12-22T09:55:46.219Z"
+  },
+  {
+    "id": "1498781039584346283",
+    "username": "stonierthanthou",
+    "tag": "stonierthanthou",
+    "status": "Active (Reachable)",
+    "firstSeen": "2026-12-22T09:55:46.219Z",
+    "lastSeen": "2026-12-22T09:55:46.219Z"
   }
 ]
